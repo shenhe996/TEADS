@@ -8,136 +8,191 @@ This program provides intuitive visualization of results. Users can also train t
 TEADS employs a hybrid detection strategy that integrates deep learning-based reconstruction error analysis with statistical pattern recognition. The system classifies results into three tiers: normal, suspicious, and anomalous. Through built-in visualization tools, it generates TE density distribution plots and detailed statistical reports.
 
 <!-- 这是一张图片，ocr 内容为： -->
-<img width="998" height="491" alt="image" src="https://github.com/user-attachments/assets/d7b1e89d-b365-4cbf-a570-0c316c1ebd5f" />
+![](https://cdn.nlark.com/yuque/0/2026/png/54929366/1782720796303-45948eaa-2bba-449d-acf3-eba0428184f0.png)
 
 # Installation
-## Install the repository 
-```plain
+
+TEADS **0.1.0** is available for **Linux** from the author's Conda channel.
+The package includes a pretrained model. EDTA is not required: Conda installs
+LTR_FINDER_parallel, LTR_retriever and their dependencies.
+
+```bash
+conda create -n teads --override-channels -c conda-forge -c bioconda -c shenhe123 teads=0.1.0 -y
+conda activate teads
+teads check
+```
+
+The environment name can be changed. The TEADS package is currently hosted in
+`shenhe123`; the `bioconda` channel above provides annotation dependencies.
+A Bioconda submission for TEADS is planned, not yet accepted.
+
+For development or installation from source:
+
+```bash
 git clone https://github.com/shenhe996/TEADS.git
+cd TEADS
+conda env create -f environment.yml
+conda activate teads
+python -m pip install . --no-deps --no-build-isolation
 ```
 
-It is recommended to create a dedicated conda environment:
-
-```plain
-# Create an isolated environment for TEADS
-conda create -n TEADS python=3.10
-```
-
-Install the following dependencies via conda or pip:
-
-| Package | Required Version | Recommended Version |
-| --- | --- | --- |
-| numpy | ≥1.21.0 | 2.2.6 |
-| pandas | ≥1.3.0 | 2.3.1 |
-| matplotlib | ≥3.4.0 | 3.10.3 |
-| seaborn | ≥0.11.0 | 0.13.2 |
-| scikit-learn | ≥1.0.0 | 1.7.1 |
-| torch | ≥2.0.0 | 2.6.0 |
-
-
-## Install the annotation software
-```plain
-# Setup
-conda create -n EDTA
-conda activate EDTA
-# Install Mamba inside the EDTA environment
-conda install -c conda-forge mamba
-mamba install -c conda-forge -c bioconda edta
-# Verify installation
-EDTA.pl --help
-# Verify installation
-EDTA.pl --help
-```
+For users needing the Tsinghua mirror, use `environment.tuna.yml` instead.
+The bundled scaler was saved with scikit-learn 1.7.1; the Conda configuration
+pins that version. Only load trusted custom model checkpoints.
 
 # Usage
+
 ## 1. TE Annotation and Element Density Calculation
-Whole-genome TE annotation is obtained using either EDTA or LTR_FINDER combined with LTR_retriever. TE density distributions are then computed using Python 3.12.11. Each chromosome or scaffold is divided into fixed-size windows—typically 100 windows per scaffold, each spanning 3 Mb. For every window, the density of distinct TE categories is calculated, including LTR retrotransposons, LINE elements, SINE elements, DNA transposons, and unclassified TEs.
 
-```plain
-# Direct annotation with EDTA
-EDTA.pl --genome genome.fa --overwrite 1 --sensitive 1 --anno 1 --threads 20
-# Annotate LTR elements only
-ltr_finder -D 15000 -d 1000 -L 7000 -l 100 -p 20 -C -M 0.9 out_JBAT.FINAL.fa > sunset.finder.scn &
-# Faster multi-threaded annotation with LTR_FINDER_parallel
-LTR_FINDER_parallel -seq genome_file -threads 20 -harvest_out
+The integrated annotation workflow uses **LTR_FINDER_parallel followed by
+LTR_retriever**. It generates LTR annotation GFF, a fixed-format distribution TXT,
+and a distribution plot. Both a single FASTA and a directory of FASTA files are
+accepted by `annotate` and `run` through `--genome`.
 
-# If using ltr_finder output:
-LTR_retriever -genome TAIR10.fa -infinder TAIR10.finder.scn -threads 20
-# If using LTR_FINDER_parallel output:
-LTR_retriever -genome genome_file -inharvest genome_base.finder.combine.scn -threads 20
+The current statistical calculation is preserved from the original workflow.
+For a chromosome/scaffold longer than 3 Mb, 100 overlapping 3 Mb windows are
+placed using an adaptive step; shorter sequences produce one window. Sequence
+lengths are inferred from the last accepted TE endpoint, rather than the full
+FASTA length. Window coverage merges overlapping intervals; the whole-genome
+summary retains the original aggregation method. Do not change these definitions
+when preparing data for a model trained using this profile format.
 
-# After obtaining the .out.gff annotation file, use the te_analysis script to
-# compute a summary text file by specifying the appropriate input path.
-# For batch processing, files can first be renamed (rename.sh) and then
-# processed by ID in bulk using ltranalysis.py, which calculates the
-# distribution density of different TE categories along each chromosome.
-```
-
-This produces a summary text file.
+The TXT schema contains LTR, LINE, SINE, DNA, unknown and total TE columns.
+The integrated LTR-only route does **not** measure the other TE classes; zero
+values in those columns should not be interpreted as biological absence.
+Existing compatible whole-TE GFF annotations (for example from EDTA) can be
+processed separately using the repository's `profile_gff.py` script, then passed
+to `detect`. The parser requires recognized `Classification=` attributes.
 
 ### Input Data Format
-```plain
+
+TXT files are tab-separated. `From` and `To` use **1-based inclusive** coordinates;
+densities are proportions. An optional `whole_genome` summary row is excluded
+from detection. The following lines illustrate the schema, not a complete input:
+
+```text
 Chr	From	To	LTR	LINE	SINE	DNA	unknown	TE
-scaffold_1	0	100000	0.123	0.045	0.012	0.067	0.003	0.250
-scaffold_1	100000	200000	0.134	0.039	0.015	0.071	0.002	0.261
-scaffold_1	200000	300000	0.128	0.042	0.013	0.069	0.004	0.256
-...
-scaffold_2	0	100000	0.089	0.056	0.018	0.045	0.001	0.209
+whole_genome	1	20000000	0.2000	0.0000	0.0000	0.0000	0.0000	0.2000
+chr01	1	3000000	0.2000	0.0000	0.0000	0.0000	0.0000	0.2000
+chr01	171718	3171717	0.2100	0.0000	0.0000	0.0000	0.0000	0.2100
 ...
 ```
+
+By default, detection/training retain scaffolds with at least 15 windows and a
+length of at least 10 Mb. Use profiles generated by the matching statistical workflow.
 
 ## 2. Running TEADS
-TEADS is run via the Linux command line. Usage and parameters are as follows:
 
-```bash
-python TEADS [options]
-```
+TEADS uses five commands; the previous `--mode`, `--train-dir`, and `--test-dir`
+interface has been replaced.
+
+| Command | Function |
+| --- | --- |
+| `annotate` | Annotate LTR elements from a FASTA file or directory and generate distribution profiles and plots. |
+| `detect` | Detect chromosome anomalies from a TXT file or directory using a trained model. |
+| `train` | Train a new model using a directory of distribution TXT files. |
+| `run` | Run the complete workflow from a FASTA file or directory to chromosome anomaly detection. |
+| `check` | Check dependencies, the model path, and masking configuration. |
+
+For `detect`, place the TXT file/directory directly after the command. For `train`,
+place the directory containing training TXT files directly after the command.
+These paths do not require an `--input` flag. `detect`, `run` use the bundled model
+unless `--model` is specified.
 
 ### Parameters
+
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--mode` | `{train, test, both}` | — | Running mode: train a model, test with an existing model, or both |
-| `--train-dir` | `path` | — | Directory containing training data |
-| `--test-dir` | `path` | — | Directory containing testing data |
-| `--min-length` | `int` | `10000000` | Minimum scaffold length (bp) to be included |
-| `--batch-size` | `int` | `16` | Number of samples per training batch |
-| `--epochs` | `int` | `100` | Number of training epochs |
-| `--lr` | `float` | `0.0001` | Learning rate for model optimization |
-| `--z-threshold` | `float` | `4.5` | Z-score threshold for outlier detection |
-| `--cnn-doubt-percentile` | `int` | `85` | Percentile threshold for CNN doubt classification |
-| `--cnn-anomaly-percentile` | `int` | `90` | Percentile threshold for CNN anomaly classification |
+| `--genome` | path | required for a new annotation run | FASTA file or directory for `annotate`/`run`. |
+| `--outdir` | path | `teads_output` | Output directory. |
+| `--threads` | int | `20` | Annotation threads per genome or PyTorch CPU threads for detection. |
+| `--jobs` | int | `1` | Concurrent genomes for directory input to `annotate`/`run`. |
+| `--resume` | flag | off | Resume verified workflow stages for `annotate`/`run`; not model training. |
+| `--model` | path | bundled model | Trusted checkpoint for `detect`/`run`/`check`. |
+| `--min-length` | int | `10000000` | Minimum scaffold length in bp for training/detection. |
+| `--batch-size` | int | `16` | Scaffolds per training batch (`train`). |
+| `--epochs` | int | `100` | Training epochs (`train`). |
+| `--lr` | float | `0.0001` | Learning rate (`train`). |
+| `--z-threshold` | float | `4.5` | Outlier detection Z-score threshold (`detect`/`run`). |
+| `--cnn-doubt-percentile` | float | `85` | Validation-error percentile used to save the doubt threshold (`train` only). |
+| `--cnn-anomaly-percentile` | float | `90` | Validation-error percentile used to save the anomaly threshold (`train` only). |
 
+Detection uses the CNN thresholds saved in the model; CNN percentile arguments
+are not detection-time overrides. See `teads COMMAND --help` for applicable options.
+
+### Directory Input and Resume
+
+Directory input scans immediate FASTA files (`.fa`, `.fasta`, `.fna`, `.fsa_nt`),
+sorts them by filename and creates a fixed `samples.tsv` with numbered folders.
+Subsequent runs use the same manifest and do not append newly added genomes.
+`--jobs` controls sample concurrency and `--threads` controls annotation threads
+per sample; plan CPU resources using `jobs x threads`, with sufficient memory.
+
+`annotate` ends after annotation, TXT and plotting; `run` additionally performs
+detection for each sample. `--resume` checks input/output hashes and skips completed
+stages. Failed external stages restart; internal tool checkpoints are not guaranteed.
+A directory resume can omit `--genome` and use the existing output manifest.
+Interrupted training always starts over. Do not delete an output directory while
+its processes are running.
 
 ### Examples
+
 ```bash
-# Train mode
-python TEADS --mode train --train-dir /path/to/data/
-
-# Test mode
-python TEADS --mode test --test-dir /path/to/data/
-
-# Train and test
-python TEADS --mode both --train-dir /path/to/train/ --test-dir /path/to/test/
+teads run --genome genome.fa --outdir results --threads 20
+teads check
 ```
 
-## 3.Output Files
-### Generated Files
-After running the detection, you'll find:
+## 3. Output Files
 
-```plain
-te_anomaly_results.csv        # Complete results for all scaffolds
-anomalous_scaffolds.csv       # Only anomalous scaffolds
-training_curve.png            # Training/validation loss curve (train mode)
-best_anomaly_model.pth        # Trained model file
-anomaly_all_scaffolds.pdf     # Visualization of LTR distribution anomalies
+For a single genome, annotation outputs are written directly under `--outdir`.
+Directory input places the same layout inside each numbered sample folder.
+
+```text
+samples.tsv                      # Directory-input runs only, at batch root
+batch_status.tsv                 # Per-sample success/failure, at batch root
+001/                             # Numbered sample folder for directory input
+  normalized.fa                  # FASTA with short sequence IDs
+  id_mapping.tsv                 # short_id and original_id
+  annotation/                    # GFF and annotation-tool intermediates
+  distribution.txt               # Fixed-format TE density profile
+  distribution.png               # TE distribution plot
+  ORIGINAL_GENOME_FILENAME.log    # Detailed workflow log
+  state.json                     # Stage completion and hash records
+  detection/                     # run command only
+    te_anomaly_results.csv
+    anomalous_scaffolds.csv       # Created when anomalous scaffolds exist
+    anomaly_plots/
+      anomaly_all_scaffolds.pdf   # Created when non-normal scaffolds are plotted
+    detection.json
+    conclusion.txt
 ```
+
+There is no duplicate `profile/` output directory. Original FASTA files are not
+modified. Detection tables and plots restore original sequence IDs; for standalone
+single-TXT detection, an adjacent `id_mapping.tsv` is detected automatically.
+
+Standalone `detect` writes detection outputs directly to its `--outdir`, with a
+TXT-named log. Training writes `best_anomaly_model.pth` and `training_curve.png`
+to its output directory. Detailed annotation and detection output is logged;
+the terminal prints the conclusion or a brief error. `check` prints dependency checks.
+
+### Conclusion
+
+A chromosome requires urgent inspection if `Pattern_Score == 1` or its `Reason`
+is `Both pattern and CNN detected anomaly`. If other chromosomes have an
+`anomaly` or `doubt` classification, the conclusion additionally recommends
+reviewing chromosome metrics. If there are flagged but no urgent chromosomes,
+the conclusion reports that distinction. If none are flagged, it reports:
+`Congratulations! The genome passed the TEADS checks.` This statement refers to
+TEADS criteria, not a guarantee that the assembly is error-free. Directory-run
+conclusions include the original genome filename.
 
 ### Result Columns
 **te_anomaly_results.csv:**
 
 | Column | Description | Values |
 | --- | --- | --- |
-| `chromosome` | chromosome name | chromosome_1 |
+| `Scaffold` | Scaffold name | scaffold_1 |
 | `CNN_Score` | Reconstruction error from autoencoder | 0.0 - 1.0+ |
 | `Pattern_Score` | Distribution pattern anomaly score | 0.0 - 1.0 |
 | `Pattern_Type` | Detected pattern type | valley_pattern_anomaly, normal_peak_pattern, etc. |
@@ -151,6 +206,16 @@ anomaly_all_scaffolds.pdf     # Visualization of LTR distribution anomalies
 
 ### Interpreting the Results
 In principle, both "anomaly" and "doubt" classifications warrant closer attention from the user. If a scaffold is flagged with the reason "Both pattern and CNN detected anomaly," it generally corresponds to what we consider a true LTR misdistribution pattern—indicating the presence of a large-scale assembly error on that chromosome, unless the underlying distribution genuinely conforms to such a pattern by nature. Because LTR distributions are inherently diverse, a high CNN score alone or a high pattern score alone does not rule out the possibility of a false positive. However, if manual inspection confirms that the LTR distribution pattern matches a known error type, this strongly indicates that the chromosome does contain an assembly error. Remaining ambiguous cases should be evaluated by integrating alignment against a reference genome and Hi-C signal. The presence of discrete outlier points strongly suggests a breakpoint or an anomalously distributed segment; users may also adjust the detection threshold themselves (default: 4.5).
+
+# License
+
+Copyright (c) 2026 Xu XiaoMeng, Huazhong Agricultural University (华中农业大学).
+
+TEADS is distributed under **TEADS Noncommercial License 1.0**. Noncommercial
+use, modification and redistribution are permitted with the copyright and license
+notices retained; commercial use requires separate prior written permission.
+See [LICENSE](LICENSE) for the complete terms. Third-party dependencies retain
+their respective licenses.
 
 # Contact
 If you have any questions, please feel free to reach out: 2024302010202@webmail.hzau.edu.cn
