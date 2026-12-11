@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "teads"
+description = "TEADS: Transposable Element Anomaly Detection System"
+version = "0.1.0"
+license = {file = "LICENSE"}
+authors = [{name = "Xu XiaoMeng, Huazhong Agricultural University"}]
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "matplotlib", "scikit-learn", "torch"]
+[project.scripts]
+teads = "teads.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.setuptools.package-data]
+teads = ["models/*.pth"]
